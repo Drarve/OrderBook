@@ -1,0 +1,29 @@
+# IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Build directories
+cmake-build-debug/
+cmake-build-release/
+build/
+out/
+
+# CMake
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Executables
+*.exe
+*.o
+*.obj
+*.a
+*.lib
+
