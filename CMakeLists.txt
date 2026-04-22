@@ -1,8 +1,14 @@
-cmake_minimum_required(VERSION 4.2)
+cmake_minimum_required(VERSION 3.20)
 project(OrderBook)
 
 set(CMAKE_CXX_STANDARD 20)
 
-add_executable(OrderBook main.cpp
-        OrderBook.cpp
-        OrderBook.h)
+# Include directories
+include_directories(include)
+
+# Add executable
+add_executable(OrderBook
+        src/main.cpp
+        src/OrderBook.cpp
+        src/OrderBookMap.cpp
+)
