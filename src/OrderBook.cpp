@@ -2,9 +2,12 @@
 // Created by evrard.mathieu on 20/04/2026.
 //
 
-#include "OrderBook.h"
+#include "../include/OrderBook.h"
 
-void OrderBook::addOrder(const Order& order) {
+#include <algorithm>
+#include <iostream>
+
+void OrderBook::addOrder(Order& order) {
     if (order.side == Side::Buy) {
         addBid(order);
     } else {
@@ -12,107 +15,82 @@ void OrderBook::addOrder(const Order& order) {
     }
 }
 
-void OrderBook::addBid(const Order& order) {
-    Order& bestBid = bids_[bestBidId_];
-    if (match(order)) {
-        int newQty = order.quantity;
-        if (order.side == Side::Buy) {
-            if (order.quantity < bestBid.quantity) {
-                bestBid.quantity -= order.quantity;
-            }
-            else {
-                while (newQty > 0) {
-                    newQty -= bestBid.quantity;
-                    removeOrder(bestBid.id);
-                    bestBid = bids_[bestBidId_];
-                }
-            }
-        }
-    }
+void OrderBook::addBid(Order& order) {
+    match(order);
     const int idx = priceToIndex(order.price);
-    bids[idx].push_back(order);
-    if (idx > best_bid) best_bid = idx;
+    bids_[idx].push_back(order);
+    if (idx > best_bid_) best_bid_ = idx;
 }
 
-void OrderBook::addAsk(const Order& order) {
-    Order& bestAsk = asks_[bestAskId_];
-    if (match(order)) {
-        int newQty = order.quantity;
-        if (order.side == Side::Sell) {
-            if (order.quantity < bestAsk.quantity) {
-                bestAsk.quantity -= order.quantity;
-            }
-            else {
-                while (newQty > 0) {
-                    newQty -= bestAsk.quantity;
-                    removeOrder(bestAsk.id);
-                    bestAsk = asks_[bestAskId_];
-                }
-            }
-        }
-    }
+void OrderBook::addAsk(Order& order) {
+    match(order);
     const int idx = priceToIndex(order.price);
-    asks[idx].push_back(order);
-    if (idx < best_ask) best_ask = idx;
+    asks_[idx].push_back(order);
+    if (idx < best_ask_) best_ask_ = idx;
 }
 
 double OrderBook::getBestBidPrice() const {
-    return best_bid / 100.0;
+    return best_bid_ / 100.0;
 }
 
 double OrderBook::getBestAskPrice() const {
-    return best_ask / 100.0;
-}
-
-void OrderBook::refreshBestBidPrice() {
-    for (const auto& order : bids_) {
-        if (order.price > bestBid_.price || bestBid_.price == 0.0) {
-            bestBid_ = order;
-        }
-    }
-}
-
-void OrderBook::refreshBestAskPrice() {
-    for (const auto& order : asks_) {
-        if (order.price < bestAsk_.price || bestAsk_.price == 0.0) {
-            bestAsk_ = order;
-        }
-    }
+    return best_ask_ / 100.0;
 }
 
 void OrderBook::removeOrder(long long id) {
     // later
 }
 
-void OrderBook::match(const Order& incoming) const {
+void OrderBook::match(Order& incoming) {
     int idx = priceToIndex(incoming.price);
-    int quantity = incoming.quantity;
     if (incoming.side == Side::Buy) {
-        for (int price = best_ask; price < idx &&  quantity > 0; price++) {
+        std::cout << "[match] BUY order matching - ID: " << incoming.id << ", Price: " << incoming.price
+                  << ", Initial Quantity: " << incoming.quantity << std::endl;
+
+        for (int price = best_ask_; price < idx && price < MAX_PRICE && incoming.quantity > 0; price++) {
             auto& level = asks_[price];
             for (auto& order : level) {
-                if (quantity == 0)
+                if (incoming.quantity == 0)
                     break;
-                int traded = std::min(order.quantity, quantity);
-                quantity -= traded;
+                int traded = std::min(order.quantity, incoming.quantity);
+                incoming.quantity -= traded;
                 order.quantity -= traded;
+                std::cout << "  -> Matched " << traded << " units at price " << (price / 100.0)
+                          << " with order ID: " << order.id << std::endl;
             }
             //delete les ordres traités
             level.erase(std::remove_if(level.begin(), level.end(), [](const Order& order) {return order.quantity == 0; }));
         }
+
+        if (incoming.quantity > 0) {
+            std::cout << "[match] Remaining quantity to place: " << incoming.quantity << std::endl;
+        } else {
+            std::cout << "[match] Order fully matched" << std::endl;
+        }
     }
     else {
-        for (int price = best_bid; price > idx && quantity > 0; price--) {
+        std::cout << "[match] SELL order matching - ID: " << incoming.id << ", Price: " << incoming.price
+                  << ", Initial Quantity: " << incoming.quantity << std::endl;
+
+        for (int price = best_bid_; price > idx && price >= 0 && incoming.quantity > 0; price--) {
             auto& level = bids_[price];
             for (auto& order : level) {
-                if (quantity == 0)
+                if (incoming.quantity == 0)
                     break;
-                int traded = std::min(order.quantity, quantity);
-                quantity -= traded;
+                int traded = std::min(order.quantity, incoming.quantity);
+                incoming.quantity -= traded;
                 order.quantity -= traded;
+                std::cout << "  -> Matched " << traded << " units at price " << (price / 100.0)
+                          << " with order ID: " << order.id << std::endl;
             }
             // delete les ordres traités
             level.erase(std::remove_if(level.begin(), level.end(), [](const Order& order) {return order.quantity == 0; }));
+        }
+
+        if (incoming.quantity > 0) {
+            std::cout << "[match] Remaining quantity to place: " << incoming.quantity << std::endl;
+        } else {
+            std::cout << "[match] Order fully matched" << std::endl;
         }
     }
 }

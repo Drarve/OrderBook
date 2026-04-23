@@ -4,6 +4,7 @@
 
 #include "../include/OrderBookMap.h"
 #include <algorithm>
+#include <limits>
 
 void OrderBookMap::addOrder(const Order& order) {
     // Try to match first

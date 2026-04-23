@@ -22,12 +22,7 @@ int main() {
         int quantity = qtyDist(gen);
 
         Order order{id, side, price, quantity};
-
-        if (side == Side::Buy) {
-            ob.addOrder(order);
-        } else {
-            ob.addAsk(order);
-        }
+        ob.addOrder(order);
     }
 
     // Test rapide : afficher les meilleurs prix

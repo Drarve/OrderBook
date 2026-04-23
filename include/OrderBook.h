@@ -20,24 +20,21 @@ struct Order {
 
 class OrderBook {
 private:
-    std::vector<std::vector<Order>> bids_[MAX_PRICE];
-    std::vector<std::vector<Order>> asks_[MAX_PRICE];
-    int best_bid = 0;
-    int best_ask = MAX_PRICE;
+    std::vector<Order> bids_[MAX_PRICE];
+    std::vector<Order> asks_[MAX_PRICE];
+    int best_bid_ = 0;
+    int best_ask_ = MAX_PRICE;
 
 public:
-    void addOrder(const Order& order);
-    void addBid(const Order& order);
-    void addAsk(const Order& order);
+    void addOrder(Order& order);
+    void addBid(Order& order);
+    void addAsk(Order& order);
     [[nodiscard]] double getBestBidPrice() const;
     [[nodiscard]] double getBestAskPrice() const;
 
-    void refreshBestBidPrice();
-    void refreshBestAskPrice();
-
     void removeOrder(long long id);
 
-    [[nodiscard]] bool match(const Order& incomingOrder) const;
+    void match(Order& incomingOrder);
 
     inline int priceToIndex(double price) const {
         return static_cast<int>(price * 100); // précision centimes
