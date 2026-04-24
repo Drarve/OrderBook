@@ -6,6 +6,7 @@
 #define ORDERBOOK_ORDERBOOK_H
 
 #include "OrderPool.h"
+#include <bitset>
 
 struct PriceLevel {
     int head = -1;
@@ -21,6 +22,9 @@ private:
 
     int best_bid_ = 0;           // 0  = aucun bid
     int best_ask_ = MAX_PRICE;   // MAX_PRICE = aucun ask
+
+    std::bitset<MAX_PRICE> active_bids_;  // bit i = 1 → niveau i a des ordres
+    std::bitset<MAX_PRICE> active_asks_;
 
     OrderPool pool_;
 

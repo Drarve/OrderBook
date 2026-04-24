@@ -8,15 +8,40 @@
 // ─── helpers privés ────────────────────────────────────────────────────────
 
 void OrderBook::recalcBid(int from) {
-    while (from > 0 && bids_[from].head == -1)
-        --from;
-    best_bid_ = from;
+    active_bids_.reset(from);
+    // std::bitset ne fournit pas _Find_prev, mais on peut simuler une recherche
+    // vers le bas en masquant les bits > from puis en cherchant le dernier bit.
+    // Astuce : on crée un masque des bits [0..from-1] grâce au shift et on
+    // appelle _Find_next(0) pour obtenir le premier bit dans ce sous-ensemble.
+    // Plutôt qu'un masque (coûteux sur 20 000 bits), on scanne par mots de 64 :
+    // c'est au plus 313 itérations (20 000 / 64) dans le pire cas absolu,
+    // et 1 itération dans le cas typique où le bid précédent est tout proche.
+    int word = (from - 1) / 64;        // index du mot 64 bits contenant `from-1`
+    int bit  = (from - 1) % 64;
+
+    // Cherche dans le mot courant (bits 0..bit)
+    while (word >= 0) {
+        // Extrait les 64 bits du mot `word` via _Find_next sur une plage connue
+        int base = word * 64;
+        // Cherche le bit le plus haut dans [base .. base+bit]
+        for (int b = (word == (from - 1) / 64 ? bit : 63); b >= 0; --b) {
+            if (active_bids_.test(base + b)) {
+                best_bid_ = base + b;
+                return;
+            }
+        }
+        --word;
+        bit = 63;
+    }
+    best_bid_ = 0;   // aucun bid restant
 }
 
 void OrderBook::recalcAsk(int from) {
-    while (from < MAX_PRICE && asks_[from].head == -1)
-        ++from;
-    best_ask_ = from;
+    active_asks_.reset(from);
+    // _Find_next(from-1) cherche le prochain bit à 1 à partir de l'indice `from`.
+    // Retourne MAX_PRICE (== bitset::size()) si aucun bit n'est allumé au-delà.
+    int next = static_cast<int>(active_asks_._Find_next(from - 1));
+    best_ask_ = next;   // vaut MAX_PRICE si aucun ask restant
 }
 
 // ─── addOrder ──────────────────────────────────────────────────────────────
@@ -44,6 +69,8 @@ int OrderBook::addOrder(int price, int qty, bool is_buy) {
     auto& level = is_buy ? bids_[price] : asks_[price];
     if (level.tail == -1) {
         level.head = level.tail = idx;
+        if (is_buy) active_bids_.set(price);
+        else        active_asks_.set(price);
     } else {
         pool_.get(level.tail).next = idx;
         level.tail = idx;
