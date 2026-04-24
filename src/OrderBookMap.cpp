@@ -2,175 +2,113 @@
 // Created by evrard.mathieu on 22/04/2026.
 //
 
-#include "../include/OrderBookMap.h"
+#include "OrderBookMap.h"
 #include <algorithm>
 #include <limits>
 
-void OrderBookMap::addOrder(const Order& order) {
-    // Try to match first
-    if (matchOrder(order)) {
-        return;  // Order fully matched
-    }
+// ─── matchOrder ────────────────────────────────────────────────────────────
+// Modifie order.quantity en place. Retourne true si fully matched.
 
-    // Add remaining quantity to order book
+bool OrderBookMap::matchOrder(OrderM& order) {
     if (order.side == Side::Buy) {
-        bids_[order.price].push_back(order);
-    } else {
-        asks_[order.price].push_back(order);
-    }
-}
+        // Match contre les asks : on veut le prix le plus bas → begin()
+        while (order.quantity > 0 && !asks_.empty()) {
+            auto it = asks_.begin();                  // O(1) grâce à std::map
+            if (it->first > order.price) break;       // plus de match possible
 
-bool OrderBookMap::matchOrder(const Order& incomingOrder) {
-    int remainingQty = incomingOrder.quantity;
-
-    if (incomingOrder.side == Side::Buy) {
-        // Match against asks (sell orders)
-        while (remainingQty > 0 && !asks_.empty()) {
-            // Find best ask (lowest price)
-            auto bestAskIt = std::min_element(
-                asks_.begin(), asks_.end(),
-                [](const auto& a, const auto& b) { return a.first < b.first; }
-            );
-
-            if (bestAskIt == asks_.end() || bestAskIt->first > incomingOrder.price) {
-                break;  // No matching price
+            auto& queue = it->second;
+            while (!queue.empty() && order.quantity > 0) {
+                OrderM& resting = queue.front();
+                int traded = std::min(order.quantity, resting.quantity);
+                order.quantity   -= traded;
+                resting.quantity -= traded;
+                if (resting.quantity == 0)
+                    queue.erase(queue.begin());
             }
-
-            auto& askOrders = bestAskIt->second;
-            while (!askOrders.empty() && remainingQty > 0) {
-                Order& bestAsk = askOrders.back();
-                int tradedQty = std::min(remainingQty, bestAsk.quantity);
-
-                remainingQty -= tradedQty;
-                bestAsk.quantity -= tradedQty;
-
-                if (bestAsk.quantity == 0) {
-                    askOrders.pop_back();
-                }
-            }
-
-            if (askOrders.empty()) {
-                asks_.erase(bestAskIt);
-            }
+            if (queue.empty())
+                asks_.erase(it);
         }
     } else {
-        // Match against bids (buy orders)
-        while (remainingQty > 0 && !bids_.empty()) {
-            // Find best bid (highest price)
-            auto bestBidIt = std::max_element(
-                bids_.begin(), bids_.end(),
-                [](const auto& a, const auto& b) { return a.first < b.first; }
-            );
+        // Match contre les bids : on veut le prix le plus haut → rbegin()
+        while (order.quantity > 0 && !bids_.empty()) {
+            auto it = bids_.end();
+            --it;                                     // O(1)
+            if (it->first < order.price) break;
 
-            if (bestBidIt == bids_.end() || bestBidIt->first < incomingOrder.price) {
-                break;  // No matching price
+            auto& queue = it->second;
+            while (!queue.empty() && order.quantity > 0) {
+                OrderM& resting = queue.front();
+                int traded = std::min(order.quantity, resting.quantity);
+                order.quantity   -= traded;
+                resting.quantity -= traded;
+                if (resting.quantity == 0)
+                    queue.erase(queue.begin());
             }
-
-            auto& bidOrders = bestBidIt->second;
-            while (!bidOrders.empty() && remainingQty > 0) {
-                Order& bestBid = bidOrders.back();
-                int tradedQty = std::min(remainingQty, bestBid.quantity);
-
-                remainingQty -= tradedQty;
-                bestBid.quantity -= tradedQty;
-
-                if (bestBid.quantity == 0) {
-                    bidOrders.pop_back();
-                }
-            }
-
-            if (bidOrders.empty()) {
-                bids_.erase(bestBidIt);
-            }
+            if (queue.empty())
+                bids_.erase(it);
         }
     }
-
-    // Return true if order was fully matched
-    return remainingQty == 0;
+    return order.quantity == 0;
 }
+
+// ─── addOrder ──────────────────────────────────────────────────────────────
+
+void OrderBookMap::addOrder(const OrderM& order) {
+    OrderM working = order;   // copie locale pour matchOrder
+
+    if (matchOrder(working))
+        return;   // fully matched
+
+    // Insère le reliquat
+    if (working.side == Side::Buy)
+        bids_[working.price].push_back(working);
+    else
+        asks_[working.price].push_back(working);
+}
+
+// ─── removeOrder ───────────────────────────────────────────────────────────
 
 void OrderBookMap::removeOrder(long long id) {
-    // Remove from bids
-    for (auto& [price, orders] : bids_) {
-        auto it = std::find_if(orders.begin(), orders.end(),
-                               [id](const Order& o) { return o.id == id; });
-        if (it != orders.end()) {
-            orders.erase(it);
-            return;
+    auto erase_from = [&](auto& book) -> bool {
+        for (auto& [price, orders] : book) {
+            auto it = std::find_if(orders.begin(), orders.end(),
+                                   [id](const OrderM& o) { return o.id == id; });
+            if (it != orders.end()) {
+                orders.erase(it);
+                if (orders.empty())
+                    book.erase(price);
+                return true;
+            }
         }
-    }
+        return false;
+    };
 
-    // Remove from asks
-    for (auto& [price, orders] : asks_) {
-        auto it = std::find_if(orders.begin(), orders.end(),
-                               [id](const Order& o) { return o.id == id; });
-        if (it != orders.end()) {
-            orders.erase(it);
-            return;
-        }
-    }
+    if (!erase_from(bids_))
+        erase_from(asks_);
 }
+
+// ─── accesseurs ────────────────────────────────────────────────────────────
 
 double OrderBookMap::getBestBid() const {
     if (bids_.empty()) return 0.0;
-
-    double bestPrice = 0.0;
-    for (const auto& [price, orders] : bids_) {
-        if (price > bestPrice) {
-            bestPrice = price;
-        }
-    }
-    return bestPrice;
+    return bids_.rbegin()->first;   // std::map trié → O(1)
 }
 
 double OrderBookMap::getBestAsk() const {
     if (asks_.empty()) return 0.0;
-
-    double bestPrice = std::numeric_limits<double>::max();
-    for (const auto& [price, orders] : asks_) {
-        if (price < bestPrice) {
-            bestPrice = price;
-        }
-    }
-    return bestPrice == std::numeric_limits<double>::max() ? 0.0 : bestPrice;
-}
-
-double OrderBookMap::getBestBidPrice() const {
-    if (bids_.empty()) return 0.0;
-
-    double bestPrice = 0.0;
-    for (const auto& [price, orders] : bids_) {
-        if (!orders.empty() && price > bestPrice) {
-            bestPrice = price;
-        }
-    }
-    return bestPrice;
-}
-
-double OrderBookMap::getBestAskPrice() const {
-    if (asks_.empty()) return 0.0;
-
-    double bestPrice = std::numeric_limits<double>::max();
-    for (const auto& [price, orders] : asks_) {
-        if (!orders.empty() && price < bestPrice) {
-            bestPrice = price;
-        }
-    }
-    return bestPrice == std::numeric_limits<double>::max() ? 0.0 : bestPrice;
+    return asks_.begin()->first;    // O(1)
 }
 
 int OrderBookMap::getTotalBidsCount() const {
-    int count = 0;
-    for (const auto& [price, orders] : bids_) {
-        count += orders.size();
-    }
-    return count;
+    int n = 0;
+    for (const auto& [price, orders] : bids_)
+        n += static_cast<int>(orders.size());
+    return n;
 }
 
 int OrderBookMap::getTotalAsksCount() const {
-    int count = 0;
-    for (const auto& [price, orders] : asks_) {
-        count += orders.size();
-    }
-    return count;
+    int n = 0;
+    for (const auto& [price, orders] : asks_)
+        n += static_cast<int>(orders.size());
+    return n;
 }

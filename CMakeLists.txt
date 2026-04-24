@@ -11,4 +11,14 @@ add_executable(OrderBook
         src/main.cpp
         src/OrderBook.cpp
         src/OrderBookMap.cpp
+        include/OrderPool.h
 )
+
+# Benchmark executable — always compiled with -O2
+add_executable(Benchmark
+        src/benchmark.cpp
+        src/OrderBook.cpp
+        src/OrderBookMap.cpp
+        include/OrderPool.h
+)
+target_compile_options(Benchmark PRIVATE -O2)

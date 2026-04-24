@@ -5,40 +5,47 @@
 #ifndef ORDERBOOK_ORDERBOOK_H
 #define ORDERBOOK_ORDERBOOK_H
 
-#include <unordered_map>
-#include <vector>
+#include "OrderPool.h"
 
-constexpr int MAX_PRICE = 200000; // ex: 2000.00
-enum class Side { Buy, Sell };
-
-struct Order {
-    int id;
-    Side side;
-    double price;
-    int quantity;
+struct PriceLevel {
+    int head = -1;
+    int tail = -1;
 };
+
+constexpr int MAX_PRICE = 20000;
 
 class OrderBook {
 private:
-    std::vector<Order> bids_[MAX_PRICE];
-    std::vector<Order> asks_[MAX_PRICE];
-    int best_bid_ = 0;
-    int best_ask_ = MAX_PRICE;
+    PriceLevel bids_[MAX_PRICE];
+    PriceLevel asks_[MAX_PRICE];
+
+    int best_bid_ = 0;           // 0  = aucun bid
+    int best_ask_ = MAX_PRICE;   // MAX_PRICE = aucun ask
+
+    OrderPool pool_;
+
+    // Recalcule best_bid_ vers le bas depuis `from`
+    void recalcBid(int from);
+    // Recalcule best_ask_ vers le haut depuis `from`
+    void recalcAsk(int from);
 
 public:
-    void addOrder(Order& order);
-    void addBid(Order& order);
-    void addAsk(Order& order);
-    [[nodiscard]] double getBestBidPrice() const;
-    [[nodiscard]] double getBestAskPrice() const;
+    // Ajoute un ordre. Retourne la quantité restante non matchée (0 = fully matched).
+    int addOrder(int price, int qty, bool is_buy);
 
-    void removeOrder(long long id);
+    // Matche un ordre d'achat agressif contre les asks existants.
+    // qty est modifié en place (quantité restante après match).
+    void matchBuy(int& qty, int price_limit);
 
-    void match(Order& incomingOrder);
+    // Matche un ordre de vente agressif contre les bids existants.
+    void matchSell(int& qty, int price_limit);
 
-    inline int priceToIndex(double price) const {
-        return static_cast<int>(price * 100); // précision centimes
-    }
+    // Accesseurs
+    int getBestBidPrice() const { return (best_bid_ == 0)         ? 0         : best_bid_; }
+    int getBestAskPrice() const { return (best_ask_ == MAX_PRICE) ? 0         : best_ask_; }
+
+    bool hasBids() const { return best_bid_ > 0; }
+    bool hasAsks() const { return best_ask_ < MAX_PRICE; }
 };
 
-#endif //ORDERBOOK_ORDERBOOK_H
+#endif // ORDERBOOK_ORDERBOOK_H
