@@ -5,61 +5,72 @@
 #include "OrderBook.h"
 #include <algorithm>
 
-// ─── helpers privés ────────────────────────────────────────────────────────
+// ─── recalcBid ─────────────────────────────────────────────────────────────
+// Éteint le bit `from` et cherche le MSB vers le bas (prix décroissants).
+// Complexité : O(N_WORDS) dans le pire cas absolu = 313 itérations.
+// En pratique : 1 itération car le bid précédent est dans le même mot.
 
 void OrderBook::recalcBid(int from) {
-    active_bids_.reset(from);
-    // std::bitset ne fournit pas _Find_prev, mais on peut simuler une recherche
-    // vers le bas en masquant les bits > from puis en cherchant le dernier bit.
-    // Astuce : on crée un masque des bits [0..from-1] grâce au shift et on
-    // appelle _Find_next(0) pour obtenir le premier bit dans ce sous-ensemble.
-    // Plutôt qu'un masque (coûteux sur 20 000 bits), on scanne par mots de 64 :
-    // c'est au plus 313 itérations (20 000 / 64) dans le pire cas absolu,
-    // et 1 itération dans le cas typique où le bid précédent est tout proche.
-    int word = (from - 1) / 64;        // index du mot 64 bits contenant `from-1`
-    int bit  = (from - 1) % 64;
+    // Éteint le bit du niveau épuisé
+    bid_words_[from / 64] &= ~(1ULL << (from % 64));
 
-    // Cherche dans le mot courant (bits 0..bit)
-    while (word >= 0) {
-        // Extrait les 64 bits du mot `word` via _Find_next sur une plage connue
-        int base = word * 64;
-        // Cherche le bit le plus haut dans [base .. base+bit]
-        for (int b = (word == (from - 1) / 64 ? bit : 63); b >= 0; --b) {
-            if (active_bids_.test(base + b)) {
-                best_bid_ = base + b;
-                return;
-            }
+    // Descend mot par mot depuis `from` jusqu'à 0
+    int word = from / 64;
+
+    // Premier mot : ignore les bits > from
+    uint64_t w = bid_words_[word] & ((from % 64 == 63)
+        ? ~0ULL
+        : (1ULL << ((from % 64) + 1)) - 1ULL);
+
+    while (true) {
+        if (w) {
+            best_bid_ = word * 64 + highest_bit(w);
+            return;
         }
-        --word;
-        bit = 63;
+        if (word == 0) break;
+        w = bid_words_[--word];
     }
-    best_bid_ = 0;   // aucun bid restant
+    best_bid_ = 0;  // aucun bid restant
 }
 
+// ─── recalcAsk ─────────────────────────────────────────────────────────────
+// Éteint le bit `from` et cherche le LSB vers le haut (prix croissants).
+
 void OrderBook::recalcAsk(int from) {
-    active_asks_.reset(from);
-    // _Find_next(from-1) cherche le prochain bit à 1 à partir de l'indice `from`.
-    // Retourne MAX_PRICE (== bitset::size()) si aucun bit n'est allumé au-delà.
-    int next = static_cast<int>(active_asks_._Find_next(from - 1));
-    best_ask_ = next;   // vaut MAX_PRICE si aucun ask restant
+    // Éteint le bit du niveau épuisé
+    ask_words_[from / 64] &= ~(1ULL << (from % 64));
+
+    // Monte mot par mot depuis `from` jusqu'à N_WORDS
+    int word = from / 64;
+
+    // Premier mot : ignore les bits < from
+    uint64_t w = ask_words_[word] & ~((1ULL << (from % 64)) - 1ULL);
+    // Note : si from%64 == 0, le masque est ~0ULL & ask_words_[word] = ask_words_[word] ✓
+
+    while (word < N_WORDS) {
+        if (w) {
+            best_ask_ = word * 64 + lowest_bit(w);
+            return;
+        }
+        if (++word >= N_WORDS) break;
+        w = ask_words_[word];
+    }
+    best_ask_ = MAX_PRICE;  // aucun ask restant
 }
 
 // ─── addOrder ──────────────────────────────────────────────────────────────
 
 int OrderBook::addOrder(int price, int qty, bool is_buy) {
     if (price <= 0 || price >= MAX_PRICE || qty <= 0)
-        return qty;   // ordre invalide, rien inséré
+        return qty;
 
-    // Essai de match immédiat
-    if (is_buy)
-        matchBuy(qty, price);
-    else
-        matchSell(qty, price);
+    // Match immédiat
+    if (is_buy)  matchBuy (qty, price);
+    else         matchSell(qty, price);
 
-    if (qty <= 0)
-        return 0;   // fully matched
+    if (qty <= 0) return 0;
 
-    // Insertion du reliquat dans le book
+    // Insertion du reliquat
     int idx = pool_.allocate();
     Order& o = pool_.get(idx);
     o.price    = price;
@@ -69,8 +80,9 @@ int OrderBook::addOrder(int price, int qty, bool is_buy) {
     auto& level = is_buy ? bids_[price] : asks_[price];
     if (level.tail == -1) {
         level.head = level.tail = idx;
-        if (is_buy) active_bids_.set(price);
-        else        active_asks_.set(price);
+        // Allume le bit — premier ordre sur ce niveau
+        if (is_buy) bid_words_[price / 64] |= (1ULL << (price % 64));
+        else        ask_words_[price / 64] |= (1ULL << (price % 64));
     } else {
         pool_.get(level.tail).next = idx;
         level.tail = idx;

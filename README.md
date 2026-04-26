@@ -168,7 +168,7 @@ Each iteration adds one ask then one buy at the same price (`@ 1000`). Both are 
 
 **Scenario 3 — Multi-level sweep** (`500` levels/sweep × `2,000` reps)
 
-Pre-fills 500 ask levels at prices `[1000..1499]` plus a sentinel ask at `1999` (caps the linear `recalcAsk` scan in `OrderBook`). Each rep sweeps all 500 levels then refills them. One "op" = one full sweep.
+Pre-fills 500 ask levels at prices `[1000..1499]` plus a sentinel ask at `1999`. Each rep sweeps all 500 levels then refills them. One "op" = one full sweep.
 
 **Scenario 4 — Cancel by ID** (`N=10,000`) — `OrderBookMap` only
 
@@ -185,27 +185,27 @@ Fills the book with 10,000 bids across 400 price levels, then cancels them all b
   -- Scenario 1 - Passive inserts  (N=300000, no matching, 400 distinct prices)
                                                                ops      ns/op       Mops/s
   ------------------------------------------------------------------------------------------
-  OrderBook    - addOrder bid                               300000        3.8       264.11
-  OrderBook    - addOrder ask                               300000        3.8       263.39
-  OrderBookMap - addOrder bid                               300000       86.4        11.58
-  OrderBookMap - addOrder ask                               300000       89.6        11.16
+  OrderBook    - addOrder bid                               300000        7.1       141.13
+  OrderBook    - addOrder ask                               300000        3.2       312.30
+  OrderBookMap - addOrder bid                               300000       51.6        19.37
+  OrderBookMap - addOrder ask                               300000       47.5        21.07
 
   -- Scenario 2 - Immediate full match  (N=500000 ask+buy pairs)
                                                                ops      ns/op       Mops/s
   ------------------------------------------------------------------------------------------
-  OrderBook    - ask+buy pair @ 1000                        500000     5435.1         0.18
-  OrderBookMap - ask+buy pair @ 1000.0                      500000       82.2        12.17
+  OrderBook    - ask+buy pair @ 1000                        500000       82.7        12.09
+  OrderBookMap - ask+buy pair @ 1000.0                      500000       75.2        13.29
 
   -- Scenario 3 - Multi-level sweep  (500 levels/sweep x 2000 reps)
                                                                ops      ns/op       Mops/s
   ------------------------------------------------------------------------------------------
-  OrderBook    - sweep+refill (500 lvls)                      2000     3038.7         0.33
-  OrderBookMap - sweep+refill (500 lvls)                      2000    56271.0         0.02
+  OrderBook    - sweep+refill (500 lvls)                      2000     3527.4         0.28
+  OrderBookMap - sweep+refill (500 lvls)                      2000    51169.8         0.02
 
   -- Scenario 4 - Cancel by ID  (N=10000) - OrderBookMap only
                                                                ops      ns/op       Mops/s
   ------------------------------------------------------------------------------------------
-  OrderBookMap - removeOrder (linear scan)                   10000     1509.6         0.66
+  OrderBookMap - removeOrder (linear scan)                   10000     1183.2         0.85
   OrderBook    - removeOrder - not supported (no ID tracking)
 ```
 
@@ -213,16 +213,16 @@ Fills the book with 10,000 bids across 400 price levels, then cancels them all b
 
 | Scenario | `OrderBook` | `OrderBookMap` | Winner |
 |---|---|---|---|
-| Passive insert | 3.8 ns/op (264 Mops/s) | 87 ns/op (11 Mops/s) | **`OrderBook` ~23×** |
-| Immediate match | 5435 ns/op (0.18 Mops/s) | 82 ns/op (12 Mops/s) | **`OrderBookMap` ~66×** |
-| Multi-level sweep | 3039 ns/op (0.33 Mops/s) | 56271 ns/op (0.02 Mops/s) | **`OrderBook` ~19×** |
-| Cancel by ID | not supported | 1510 ns/op (0.66 Mops/s) | — |
+| Passive insert | ~5 ns/op (~227 Mops/s) | ~50 ns/op (~20 Mops/s) | **`OrderBook` ~10×** |
+| Immediate match | 82 ns/op (12 Mops/s) | 75 ns/op (13 Mops/s) | **≈ parity** |
+| Multi-level sweep | 3527 ns/op (0.28 Mops/s) | 51170 ns/op (0.02 Mops/s) | **`OrderBook` ~15×** |
+| Cancel by ID | not supported | 1183 ns/op (0.85 Mops/s) | — |
 
-**Passive inserts and sweeps: `OrderBook` wins clearly.** O(1) array indexing and pool allocation avoid any heap or tree overhead — ~23× faster on inserts, ~19× faster on multi-level sweeps.
+**Passive inserts and sweeps: `OrderBook` dominates.** O(1) array indexing and pool allocation avoid any heap or tree overhead — ~10× faster on inserts, ~15× faster on multi-level sweeps.
 
-**Immediate match: `OrderBookMap` wins unexpectedly (~66×).** `OrderBook`'s `matchBuy` triggers `recalcAsk`, which performs a linear scan over the `asks_` array to find the next non-empty price level. With a single ask at price 1000 and `MAX_PRICE = 20000`, this scan traverses ~19,000 empty slots after each match — dominating the measured time. `OrderBookMap` avoids this entirely since `std::map` only stores populated levels, and `begin()` is O(1).
+**Immediate match: parity achieved after bitset optimization.** Before the fix, `recalcAsk` performed a linear scan over up to 19,000 empty slots after each match (5435 ns/op). Replacing it with a `uint64_t[]` word array and `__builtin_ctzll` (BSF instruction) reduced this to 82 ns/op — a **66× improvement** — bringing `OrderBook` to the same level as `OrderBookMap` on this scenario.
 
-> This reveals a known limitation of the array-based design: `recalcAsk`/`recalcBid` are O(MAX_PRICE) in the worst case. In a real HFT context this would be mitigated by keeping prices clustered in a narrow band, or by maintaining a sorted index of active levels.
+> The `recalcBid` direction (descending) uses `__builtin_clzll` (BSR instruction) on masked words, scanning at most 313 words (20,000 / 64) in the absolute worst case, and typically just 1 word in practice.
 
 ---
 
